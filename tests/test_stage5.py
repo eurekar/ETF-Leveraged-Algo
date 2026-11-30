@@ -84,6 +84,36 @@ def test_order_labels():
     assert s.order_for(150, 0, 0, 1000) == (-50, "adjust")         # trims to the buffer, not to 0
 
 
+def test_min_trade_skips_small_resizes_only():
+    from forecast import DEFAULT_MIN_TRADE
+    assert DEFAULT_MIN_TRADE == 5000
+    s = ForecastSystem(buffer_fraction=0.1, min_trade=5000)
+    assert s.order_for(800, 10, 1000, 1000, price=20.0) == (0, "")         # $2,000 adjust: skipped
+    assert s.order_for(800, 10, 1000, 1000, price=60.0) == (100, "adjust") # $6,000 adjust: trades
+    assert s.order_for(0, 10, 1000, 1000, price=1.0) == (900, "open")       # opens always trade
+    assert s.order_for(500, -10, -1000, 1000, price=1.0) == (-1400, "flip")  # flips always trade
+    assert s.skipped == 1
+    # binary mode with min_trade 0 is still Stage 4 (the default in main.py)
+    px = synthetic_prices(0)
+    s4, _ = simulate(ContinuousSystem(buffer_fraction=0.2), px)
+    s5, _ = simulate(ForecastSystem(buffer_fraction=0.2, forecast_mode="binary", min_trade=0), px)
+    assert [(i, p, r) for i, _, p, r in s4] == [(i, p, r) for i, _, p, r in s5]
+
+
+def test_min_trade_cuts_adjusts():
+    px = synthetic_prices(1)
+    base, _ = simulate(ForecastSystem(buffer_fraction=0.2), px)
+    big, _ = simulate(ForecastSystem(buffer_fraction=0.2, min_trade=5000), px)
+    n = lambda tr, r: sum(1 for *_, x in tr if x == r)                      # noqa: E731
+    assert n(big, "adjust") < n(base, "adjust")
+    # every executed adjust is worth at least min_trade
+    prev = 0
+    for i, _, pos, r in big:
+        if r == "adjust":
+            assert abs(pos - prev) * float(px.iloc[i]) >= 5000 - 1e-6
+        prev = pos
+
+
 def test_carry_scalar_override_and_no_shorts():
     assert ForecastSystem(carry_scalar=30).scalars["carry"] == 30
     s = ForecastSystem(allow_short=False)

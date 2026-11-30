@@ -59,6 +59,33 @@ about 5% of days.
 In an ETF's first year carry is not ready; the trend rules' weights are renormalised and the same FDM is
 used, so positions are slightly smaller then.
 
+## Minimum trade size (cost-based)
+
+The first default run (buffer 0.2, no minimum) made 18,390 buffer adjusts, three times Stage 4, and
+fees rose from 0.27% to 0.57% of equity a year. The buffer was applied correctly. The combined forecast
+moves about 0.4 points a day against a buffer of +/-2 points, so most resizes are small: about $1,100 at
+$100k. IB charges a minimum of $1 per order, so small resizes cost more per dollar than big ones.
+Carver's buffer assumes costs proportional to the size of the trade.
+
+Stage 5 therefore skips any buffer adjust worth less than `min_trade` dollars. The value comes from the
+fee schedule, set before any run with it and never swept:
+
+```
+IB fixed pricing (QC's InteractiveBrokersFeeModel):  $0.005 per share, minimum $1 per order
+proportional cost of these ETFs:  commission ~0.5 bp at a $100 share + half-spread ~1-2 bp  ~ 2 bp
+require the $1 minimum to cost no more than that:   $1 / X <= 0.0002   ->   X = $5,000
+```
+
+- Opens and flips always trade. Only `Adjust` orders are filtered.
+- A skipped resize leaves the position outside the buffer until the gap to the edge is worth $5,000,
+  then it trades to the edge as usual. While the leverage cap binds, a small trim may wait the same way.
+- In dollars, not percent of equity: in a bigger account $5,000 is a smaller share of each position,
+  as it should be, since the $1 is a smaller share of each order.
+- Mechanical check offline (same 10-ETF simulation that reproduced the QC run's 18,417 adjusts and
+  0.53% fees): with $5,000, adjusts fall to about 4,600 and estimated fees to about 0.15% a year,
+  average trade 3.8% of equity. Only order counts and fees were looked at, not returns.
+- Runtime statistic *Resizes skipped (< min_trade)* counts the skipped adjusts.
+
 ## Running on QuantConnect
 
 1. Create a new Python project, e.g. `CarverStage5`.
@@ -82,6 +109,7 @@ Same names as Stage 4. Defaults that differ from Stage 4 are in bold.
 | `fdm` | 1.5 | Forecast diversification multiplier, one for all ETFs |
 | `carry_scalar` | 60 | 30 = Carver's futures value |
 | `forecast_mode` | scaled | `binary`: every forecast +/-10 by the Stage 3 vote, Stage 4 order logic |
+| `min_trade` | 5000 | Skip buffer adjusts worth less than this many dollars (0 in binary mode unless set) |
 
 `resize`, `wait_for_flip` and `stop_fraction` are not used.
 
@@ -93,12 +121,12 @@ combined forecast and every rule's forecast.
 
 1. **Check:** `forecast_mode=binary`. Must match the Stage 4 run with `buffer=0.2`, `rf_source=dtb3`,
    `funding_spread=0.01` order for order (`tests/test_stage5.py` checks the same offline).
-2. **Default:** no parameters.
+2. **Default:** no parameters (min_trade $5,000). The earlier run without it is `min_trade=0`.
 3. Optional: `carry_scalar=30` (book value) for reference. Pick nothing on the basis of these results.
 4. Compare:
 
 ```powershell
-python research/compare_stages.py s4="s4_b20_dtb3.json" s5_binary="s5_binary.json" s5="s5.json" --split 2016-01-01
+python research/compare_stages.py s4="s4_b20_dtb3.json" s5_mt0="s5_mt0.json" s5="s5.json" --split 2016-01-01
 ```
 
 Stage 4 at those settings: scorecard Sharpe 0.50 (>=2016 0.29), max DD -33%, 623 opens, turnover 13.7x,

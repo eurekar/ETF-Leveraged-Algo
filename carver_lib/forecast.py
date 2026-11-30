@@ -67,6 +67,18 @@ BOOK_CARRY_SCALAR = 30.0
 DEFAULT_FDM = 1.5
 FDM_CAP = 2.5
 
+# Minimum trade size for buffer adjustments, in dollars. Set from the fee schedule, not from
+# backtests (stage5_forecasts/README.md, "Minimum trade size"):
+#   IB fixed pricing (QC's InteractiveBrokersFeeModel): $0.005 per share, minimum $1 per order.
+#   Proportional cost of trading these ETFs: commission 0.5 bp at a $100 share price plus a
+#   half-spread of about 1 to 2 bp, so roughly 2 bp of the trade.
+#   The $1 minimum should cost no more than that proportional cost: $1 / X <= 2 bp -> X = $5,000.
+# Opens and flips always trade. In dollars, not a fraction of equity, so a bigger account trades
+# relatively smaller resizes, as its fixed cost per order is relatively smaller.
+MIN_ORDER_FEE = 1.0
+PROPORTIONAL_COST = 0.0002
+DEFAULT_MIN_TRADE = MIN_ORDER_FEE / PROPORTIONAL_COST      # $5,000
+
 
 def cap(x, limit=FORECAST_CAP):
     return max(-limit, min(limit, x))
@@ -116,7 +128,7 @@ class ForecastSystem(ContinuousSystem):
     def __init__(self, rules_spec=DEFAULT_RULES, family_weights=None, ma_type="sma",
                  funding_spread=0.0, risk_window=25, allow_short=True,
                  buffer_fraction=DEFAULT_BUFFER, fdm=DEFAULT_FDM, forecast_mode="scaled",
-                 scalars=None, carry_scalar=None):
+                 scalars=None, carry_scalar=None, min_trade=0.0):
         super().__init__(rules_spec=rules_spec, family_weights=family_weights, ma_type=ma_type,
                          funding_spread=funding_spread, risk_window=risk_window,
                          allow_short=allow_short, buffer_fraction=buffer_fraction,
@@ -130,6 +142,8 @@ class ForecastSystem(ContinuousSystem):
                         for name, (fam, _) in self.rules.items()}
         if carry_scalar is not None and "carry" in self.scalars:
             self.scalars["carry"] = float(carry_scalar)
+        self.min_trade = float(min_trade or 0.0)
+        self.skipped = 0          # resizes skipped as smaller than min_trade
         self._last_price = None
 
     def add_close(self, close, date=None, risk_free_rate=None):
@@ -173,24 +187,35 @@ class ForecastSystem(ContinuousSystem):
         fc = self.combined_forecast(price)
         return fc, fc / AVG_FORECAST * avg, avg
 
-    def order_for(self, current, forecast, target, avg_position):
+    def order_for(self, current, forecast, target, avg_position, price=None):
         """(shares to trade, reason: 'open', 'flip', 'adjust' or '').
 
         scaled: pure buffer, as in the book. Outside target +/- buffer, trade to the nearest edge,
                 whatever the sign; 'open' / 'flip' just label trades that start a position or
                 change its sign.
         binary: Stage 4's rule (flat or opposite sign -> straight to target), for the regression check.
+
+        min_trade: an 'adjust' worth less than min_trade dollars (at price) is skipped. The position
+        then stays outside the buffer until the gap to the edge is worth min_trade. Opens and flips
+        always trade.
         """
         if self.forecast_mode == "binary":
             d = (forecast > 0) - (forecast < 0)
-            return buffered_trade(current, target, avg_position, self.buffer_fraction, d)
-        trade, _ = buffered_trade(current, target, avg_position, self.buffer_fraction, 0)
-        if trade == 0:
+            trade, reason = buffered_trade(current, target, avg_position, self.buffer_fraction, d)
+        else:
+            trade, _ = buffered_trade(current, target, avg_position, self.buffer_fraction, 0)
+            if trade == 0:
+                return 0, ""
+            new = current + trade
+            before, after = (current > 0) - (current < 0), (new > 0) - (new < 0)
+            if after != 0 and before == 0:
+                reason = "open"
+            elif after != 0 and before != after:
+                reason = "flip"
+            else:
+                reason = "adjust"
+        price = self._last_price if price is None else price
+        if reason == "adjust" and self.min_trade > 0 and price and abs(trade) * price < self.min_trade:
+            self.skipped += 1
             return 0, ""
-        new = current + trade
-        before, after = (current > 0) - (current < 0), (new > 0) - (new < 0)
-        if after != 0 and before == 0:
-            return trade, "open"
-        if after != 0 and before != after:
-            return trade, "flip"
-        return trade, "adjust"
+        return trade, reason

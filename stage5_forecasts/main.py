@@ -2,7 +2,7 @@
 from AlgorithmImports import *
 from combine import DEFAULT_FAMILY_WEIGHTS
 from rules import DEFAULT_RULES
-from forecast import ForecastSystem, DEFAULT_FDM, FORECAST_CAP
+from forecast import ForecastSystem, DEFAULT_FDM, FORECAST_CAP, DEFAULT_MIN_TRADE
 from rates import StepRate, parse_fred_csv, FRED_DTB3_URL
 # endregion
 
@@ -35,6 +35,8 @@ class CarverForecastSystem(QCAlgorithm):
       fdm             forecast diversification multiplier, default 1.5
       carry_scalar    default 60 (ETF estimate); 30 = Carver's futures value
       forecast_mode   scaled (default) or binary (regression check against Stage 4)
+      min_trade       skip buffer resizes worth less than this many dollars; default 5000 (from IB's
+                      $1 minimum per order and ~2 bp proportional cost), 0 in binary mode
     """
 
     def initialize(self):
@@ -55,6 +57,9 @@ class CarverForecastSystem(QCAlgorithm):
         forecast_mode = str(self._param("forecast_mode", "scaled")).lower()
         cs = self._param("carry_scalar", "")
         carry_scalar = float(cs) if cs not in (None, "") else None
+        # Cost-based minimum resize in dollars. Default $5,000 (forecast.py); 0 in binary mode so the
+        # Stage 4 regression check is unchanged, unless min_trade is set explicitly.
+        min_trade = float(self._param("min_trade", DEFAULT_MIN_TRADE if forecast_mode == "scaled" else 0))
 
         rules_spec = self._param("rules", DEFAULT_RULES)
         ma_type = self._param("ma_type", "sma")
@@ -87,13 +92,13 @@ class CarverForecastSystem(QCAlgorithm):
                 rules_spec=rules_spec, family_weights=family_weights, ma_type=ma_type,
                 funding_spread=funding_spread, allow_short=allow_short,
                 buffer_fraction=buffer_fraction, fdm=fdm, forecast_mode=forecast_mode,
-                carry_scalar=carry_scalar)
+                carry_scalar=carry_scalar, min_trade=min_trade)
 
         first = next(iter(self.systems.values()))
         self.debug("Rule weights: " + ", ".join(f"{k} {v:.3f}" for k, v in first.weights.items()))
         self.debug("Forecast scalars: " + ", ".join(f"{k} {v:g}" for k, v in first.scalars.items()))
         self.debug(f"Stage 5: forecast_mode {forecast_mode}, FDM {fdm:g}, cap +/-{FORECAST_CAP:g}, "
-                   f"buffer {buffer_fraction:.0%}")
+                   f"buffer {buffer_fraction:.0%}, min_trade ${min_trade:,.0f}")
 
         self.set_warm_up(timedelta(days=int(self._param("warmup_days", 550))))
         self._lean_rates = None   # LEAN's primary-credit provider, kept for the chart
@@ -311,7 +316,7 @@ class CarverForecastSystem(QCAlgorithm):
         for symbol, (sys, close, fc, target, avg) in plan.items():
             target, avg = target * scale, avg * scale
             current = self._current_shares(symbol)
-            qty, reason = sys.order_for(current, fc, target, avg)
+            qty, reason = sys.order_for(current, fc, target, avg, close)
             if qty == 0:
                 continue
             self.counts[reason] += 1
@@ -344,6 +349,8 @@ class CarverForecastSystem(QCAlgorithm):
         self.set_runtime_statistic("Opens", str(self.counts["open"]))
         self.set_runtime_statistic("Flips", str(self.counts["flip"]))
         self.set_runtime_statistic("Adjusts", str(self.counts["adjust"]))
+        self.set_runtime_statistic("Resizes skipped (< min_trade)",
+                                   str(sum(s.skipped for s in self.systems.values())))
         if self._fc_n:
             self.set_runtime_statistic("Avg |forecast|", f"{self._fc_sum / self._fc_n:.1f}")
             self.set_runtime_statistic("Forecast capped", f"{self._fc_capped / self._fc_n:.1%}")
