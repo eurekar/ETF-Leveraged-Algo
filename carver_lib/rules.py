@@ -36,6 +36,16 @@ Carry (ETF version)
     on the day before ex-date). Funding rate = risk-free rate + spread.
     raw = carry / instrument risk (annual), so it is in Sharpe-like units.
     Positive carry votes long, negative votes short.
+
+    carry_model selects how funding enters (see Funding below):
+      "sym"   (Stages 3-5 up to PR #8) one funding rate, rf + funding_spread, for both sides:
+              carry = yield - funding. A short then gets the mirror image, as if short
+              proceeds earned rf + spread. Kept so earlier results reproduce.
+      "asym"  each side priced at what a broker actually charges or pays:
+              long carry  = yield - long funding cost          (margin loan rate)
+              short carry = short credit - yield               (interest on proceeds - borrow fee)
+              carry = long carry if > 0, -short carry if short carry > 0, else 0.
+              Between the two (a dead zone around rf) carry has no opinion and votes 0.
 """
 
 
@@ -99,13 +109,50 @@ class Breakout:
         return _sign(self.raw())
 
 
+# IBKR Pro USD rates, from IB's published schedules (checked 2026-11-30; see
+# stage5_forecasts/README.md, "Funding and interest"). Spreads are over/under IB's benchmark,
+# which we approximate with the 3-month T-bill (the rf_source series).
+IB_LONG_SPREAD = 0.015     # margin loan: BM + 1.5% on the first $100k borrowed (tier I)
+IB_CASH_SPREAD = 0.005     # credit interest: BM - 0.5%, never below 0
+IB_BORROW_FEE = 0.0025     # stock borrow fee for liquid "general collateral" ETFs (IB publishes
+                           # no fixed figure; 0.25% is the usual GC level, an assumption)
+
+CARRY_MODELS = ("sym", "asym")
+
+
+class Funding:
+    """Broker financing terms used by the asymmetric carry rule.
+
+    long_cost(bm)    = max(bm, 0) + long_spread                 cost of a dollar of margin loan
+    short_credit(bm) = max(0, bm - cash_spread) - borrow_fee    earned per dollar shorted
+    bm = benchmark rate (annual decimal). IB uses 0 for a negative benchmark and pays no
+    negative interest on USD.
+    """
+
+    def __init__(self, long_spread=IB_LONG_SPREAD, cash_spread=IB_CASH_SPREAD,
+                 borrow_fee=IB_BORROW_FEE):
+        self.long_spread = float(long_spread)
+        self.cash_spread = float(cash_spread)
+        self.borrow_fee = float(borrow_fee)
+
+    def long_cost(self, bm):
+        return max(bm, 0.0) + self.long_spread
+
+    def short_credit(self, bm):
+        return max(0.0, bm - self.cash_spread) - self.borrow_fee
+
+
 class Carry:
     """ETF carry: trailing 12-month distribution yield minus funding cost."""
 
     LOOKBACK = timedelta(days=365)
 
-    def __init__(self, funding_spread=0.0):
+    def __init__(self, funding_spread=0.0, carry_model="sym", funding=None):
+        if carry_model not in CARRY_MODELS:
+            raise ValueError(f"carry_model must be one of {CARRY_MODELS}")
         self.funding_spread = funding_spread
+        self.carry_model = carry_model
+        self.funding = funding if funding is not None else Funding()
         self.payments = deque()      # (ex_date, yield of that payment)
         self.first_date = None
         self.last_date = None
@@ -139,7 +186,24 @@ class Carry:
     def carry(self):
         if not self.ready:
             return None
-        return self.distribution_yield() - (self.funding_rate + self.funding_spread)
+        y = self.distribution_yield()
+        if self.carry_model == "sym":
+            return y - (self.funding_rate + self.funding_spread)
+        long_carry = y - self.funding.long_cost(self.funding_rate)
+        short_carry = self.funding.short_credit(self.funding_rate) - y
+        if long_carry > 0:
+            return long_carry
+        if short_carry > 0:
+            return -short_carry
+        return 0.0
+
+    def sides(self):
+        """Asymmetric model's two sides, for logs: (long carry, short carry), or None."""
+        if not self.ready:
+            return None
+        y = self.distribution_yield()
+        return (y - self.funding.long_cost(self.funding_rate),
+                self.funding.short_credit(self.funding_rate) - y)
 
     def raw(self):
         c = self.carry()
@@ -163,13 +227,14 @@ def _sign(x):
 DEFAULT_RULES = "mac8,mac16,mac32,mac64,breakout40,breakout80,breakout160,breakout320,carry"
 
 
-def build_rules(spec=DEFAULT_RULES, ma_type="sma", funding_spread=0.0):
+def build_rules(spec=DEFAULT_RULES, ma_type="sma", funding_spread=0.0, carry_model="sym",
+                funding=None):
     """
     Build rule objects from a comma list.
       macF        crossover F / 4F  (mac16 = 16/64)
       macF_S      crossover F / S
       breakoutN   breakout over N days
-      carry       ETF carry
+      carry       ETF carry (carry_model "sym" or "asym", funding = Funding terms for asym)
     Returns {name: (family, rule)}; family is "mac", "breakout" or "carry".
     """
     out = {}
@@ -184,7 +249,7 @@ def build_rules(spec=DEFAULT_RULES, ma_type="sma", funding_spread=0.0):
             r = Breakout(int(tok[len("breakout"):]))
             out[r.name] = ("breakout", r)
         elif tok == "carry":
-            out["carry"] = ("carry", Carry(funding_spread))
+            out["carry"] = ("carry", Carry(funding_spread, carry_model, funding))
         else:
             raise ValueError(f"Unknown rule '{tok}'")
     return out

@@ -189,15 +189,21 @@ current vote right after warm-up. Keep the setting the same in both stages for t
 
 1. Create a new Python project, e.g. `CarverStage3`.
 2. Replace `main.py` with `stage3_multi_rule/main.py`.
-3. Add four files at the project root with the contents of `carver_lib/starter_core.py`,
-   `carver_lib/rules.py`, `carver_lib/combine.py` and `carver_lib/rates.py` (same names).
+3. Add five files at the project root with the contents of `carver_lib/starter_core.py`,
+   `carver_lib/rules.py`, `carver_lib/combine.py`, `carver_lib/rates.py` and
+   `carver_lib/interest.py` (same names).
 4. Backtest. Charts: *Combined vote*, *Carry (annual)*, *Risk-free rate (%)*. Each opening order tag lists
    the combined vote and every rule's vote.
 
-With the LEAN CLI: copy `main.py` and the four `carver_lib` files into the project folder, then
+With the LEAN CLI: copy `main.py` and the five `carver_lib` files into the project folder, then
 `lean cloud push --project CarverStage3 && lean cloud backtest CarverStage3 --open`.
 
 ## Parameters
+
+Carry funding and broker interest: `carry_model` (default `asym`), `long_spread`, `cash_spread`,
+`borrow_fee`, `interest` (default `ibkr`), as in `stage5_forecasts/README.md`, "Funding and interest".
+Earlier Stage 3 results (baseline, mac16 check, T-bill runs): `carry_model=sym interest=none`.
+
 
 Same as Stage 2 (`symbols`, `target_risk`, `idm`, `stop_fraction`, `allow_short`, `wait_for_flip`, `max_leverage`,
 `start_year`, `end_year`, `cash`), plus:

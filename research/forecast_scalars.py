@@ -18,7 +18,10 @@ estimate.
 
 Usage:
   python research/forecast_scalars.py --data path/to/csv_folder [--dtb3 DTB3.csv] \
-      [--spread 0.01] [--ma-type sma]
+      [--spread 0.01] [--ma-type sma] [--carry-model asym]
+
+--carry-model asym prices carry with IB's long and short terms (rules.Funding); the carry scalar
+it prints is the one for carry_model=asym ("carry_asym" in forecast.py).
 """
 import argparse
 import math
@@ -35,6 +38,7 @@ from forecast import ForecastSystem, raw_forecast, cap, fdm_from_correlation, AV
 from combine import DEFAULT_FAMILY_WEIGHTS                                                  # noqa: E402
 from rules import DEFAULT_RULES                                                             # noqa: E402
 from rates import StepRate, parse_fred_csv                                                  # noqa: E402
+from rules import Funding, IB_LONG_SPREAD, IB_CASH_SPREAD, IB_BORROW_FEE                    # noqa: E402
 
 UNIVERSE = ["SPY", "EFA", "EEM", "VNQ", "IEF", "TLT", "GLD", "DBC", "FXE", "FXY"]
 
@@ -61,7 +65,7 @@ def load_etf(path):
     return df.Date.dt.date.tolist(), df.Adjusted_close.tolist(), div_yield.tolist()
 
 
-def raw_panel(tickers, folder, rate_fn, spread, ma_type):
+def raw_panel(tickers, folder, rate_fn, spread, ma_type, carry_model="sym", funding=None):
     """{ticker: DataFrame of raw forecasts per rule, indexed by date}."""
     out = {}
     for t in tickers:
@@ -70,7 +74,8 @@ def raw_panel(tickers, folder, rate_fn, spread, ma_type):
             print(f"  {t}: no file, skipped")
             continue
         dates, px, dy = load_etf(path)
-        sysm = ForecastSystem(rules_spec=DEFAULT_RULES, ma_type=ma_type, funding_spread=spread)
+        sysm = ForecastSystem(rules_spec=DEFAULT_RULES, ma_type=ma_type, funding_spread=spread,
+                              carry_model=carry_model, funding=funding)
         rows, idx = [], []
         for i, (d, c) in enumerate(zip(dates, px)):
             if dy[i] > 0 and i > 0:
@@ -93,6 +98,11 @@ def main(argv=None):
     ap.add_argument("--spread", type=float, default=0.01)
     ap.add_argument("--ma-type", default="sma")
     ap.add_argument("--tickers", default=",".join(UNIVERSE))
+    ap.add_argument("--carry-model", default="sym", choices=["sym", "asym"],
+                    help="sym: funding = T-bill + --spread both ways; asym: IB long / short terms")
+    ap.add_argument("--long-spread", type=float, default=IB_LONG_SPREAD)
+    ap.add_argument("--cash-spread", type=float, default=IB_CASH_SPREAD)
+    ap.add_argument("--borrow-fee", type=float, default=IB_BORROW_FEE)
     a = ap.parse_args(argv)
 
     if a.dtb3:
@@ -102,8 +112,14 @@ def main(argv=None):
         print("No --dtb3: using the approximate half-yearly T-bill table")
         rate_fn = approx_rate
 
-    print(f"Raw forecasts ({a.ma_type} MAs, funding T-bill + {a.spread:.2%}):")
-    panel = raw_panel([t.strip().upper() for t in a.tickers.split(",")], a.data, rate_fn, a.spread, a.ma_type)
+    funding = Funding(a.long_spread, a.cash_spread, a.borrow_fee)
+    if a.carry_model == "asym":
+        print(f"Raw forecasts ({a.ma_type} MAs, asymmetric carry: long T-bill + {a.long_spread:.2%}, "
+              f"short max(0, T-bill - {a.cash_spread:.2%}) - {a.borrow_fee:.2%}):")
+    else:
+        print(f"Raw forecasts ({a.ma_type} MAs, funding T-bill + {a.spread:.2%}):")
+    panel = raw_panel([t.strip().upper() for t in a.tickers.split(",")], a.data, rate_fn, a.spread,
+                      a.ma_type, a.carry_model, funding)
     pooled = pd.concat(panel.values())
     rules = list(pooled.columns)
 
@@ -117,7 +133,7 @@ def main(argv=None):
         print(f"  {r:12s} {est[r]:7.2f}   [{lo:.2f} .. {hi:.2f}]")
 
     # ---- with the scalars in forecast.py: realised scale and FDM ----
-    probe = ForecastSystem(rules_spec=DEFAULT_RULES, ma_type=a.ma_type)
+    probe = ForecastSystem(rules_spec=DEFAULT_RULES, ma_type=a.ma_type, carry_model=a.carry_model)
     used = pd.Series(probe.scalars)
     capped = pooled.mul(used).clip(-20, 20)
     print("\nWith the fixed scalars in forecast.py:")

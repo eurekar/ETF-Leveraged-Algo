@@ -22,6 +22,7 @@ carver_lib/          shared logic, no LEAN imports, tested offline
   buffer.py          Stage 4: average position, buffer, ContinuousSystem
   forecast.py        Stage 5: forecast scalars, cap, FDM, ForecastSystem
   rates.py           FRED CSV parsing and lagged rate lookup (DTB3 risk-free, rf_source=dtb3)
+  interest.py        IBKR Pro interest cash flows LEAN does not book (margin loan, cash credit, borrow fee)
 stage2_starter/      main.py (QC algorithm) + README
 stage3_multi_rule/   main.py (QC algorithm) + README
 stage4_continuous/   main.py (QC algorithm) + README

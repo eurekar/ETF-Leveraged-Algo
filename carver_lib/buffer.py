@@ -85,10 +85,12 @@ class ContinuousSystem(MultiRuleSystem):
 
     def __init__(self, rules_spec=DEFAULT_RULES, family_weights=None, ma_type="sma",
                  funding_spread=0.0, risk_window=25, allow_short=True,
-                 buffer_fraction=DEFAULT_BUFFER, resize="daily", wait_for_flip=False):
+                 buffer_fraction=DEFAULT_BUFFER, resize="daily", wait_for_flip=False,
+                 carry_model="sym", funding=None):
         super().__init__(rules_spec=rules_spec, family_weights=family_weights, ma_type=ma_type,
                          funding_spread=funding_spread, risk_window=risk_window,
-                         allow_short=allow_short, wait_for_flip=False)
+                         allow_short=allow_short, wait_for_flip=False,
+                         carry_model=carry_model, funding=funding)
         if resize not in ("daily", "flip"):
             raise ValueError("resize must be 'daily' or 'flip'")
         self.buffer_fraction = float(buffer_fraction)
