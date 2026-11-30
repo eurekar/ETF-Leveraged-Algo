@@ -20,6 +20,7 @@ carver_lib/          shared logic, no LEAN imports, tested offline
   rules.py           Stage 3: crossover, breakout, carry
   combine.py         Stage 3: rule weights, combined vote, MultiRuleSystem
   buffer.py          Stage 4: average position, buffer, ContinuousSystem
+  rates.py           FRED CSV parsing and lagged rate lookup (DTB3 risk-free, rf_source=dtb3)
 stage2_starter/      main.py (QC algorithm) + README
 stage3_multi_rule/   main.py (QC algorithm) + README
 stage4_continuous/   main.py (QC algorithm) + README
