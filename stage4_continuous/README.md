@@ -50,12 +50,13 @@ and give current and new shares, target, buffer width, vote, risk and every rule
 
 1. Create a new Python project, e.g. `CarverStage4`.
 2. Replace `main.py` with `stage4_continuous/main.py`.
-3. Add four files at the project root (same names), with the contents of
-   `carver_lib/starter_core.py`, `carver_lib/rules.py`, `carver_lib/combine.py` and
-   `carver_lib/buffer.py`.
-4. Backtest with no parameters for the default run.
+3. Add five files at the project root (same names), with the contents of
+   `carver_lib/starter_core.py`, `carver_lib/rules.py`, `carver_lib/combine.py`,
+   `carver_lib/rates.py` and `carver_lib/buffer.py`.
+4. For `rf_source=dtb3`, upload `DTB3.csv` to the Object Store as for Stage 3.
+5. Backtest with no parameters for the default run.
 
-With the LEAN CLI: copy `main.py` and the four `carver_lib` files into the project folder, then
+With the LEAN CLI: copy `main.py` and the five `carver_lib` files into the project folder, then
 `lean cloud push --project CarverStage4 && lean cloud backtest CarverStage4 --open`.
 
 ## Parameters
