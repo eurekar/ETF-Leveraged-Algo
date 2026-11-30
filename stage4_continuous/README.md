@@ -50,25 +50,33 @@ and give current and new shares, target, buffer width, vote, risk and every rule
 
 1. Create a new Python project, e.g. `CarverStage4`.
 2. Replace `main.py` with `stage4_continuous/main.py`.
-3. Add four files at the project root (same names), with the contents of
-   `carver_lib/starter_core.py`, `carver_lib/rules.py`, `carver_lib/combine.py` and
-   `carver_lib/buffer.py`.
-4. Backtest with no parameters for the default run.
+3. Add five files at the project root (same names), with the contents of
+   `carver_lib/starter_core.py`, `carver_lib/rules.py`, `carver_lib/combine.py`,
+   `carver_lib/rates.py` and `carver_lib/buffer.py`.
+4. For `rf_source=dtb3`, upload `DTB3.csv` to the Object Store as for Stage 3.
+5. Backtest with no parameters for the default run.
 
-With the LEAN CLI: copy `main.py` and the four `carver_lib` files into the project folder, then
+With the LEAN CLI: copy `main.py` and the five `carver_lib` files into the project folder, then
 `lean cloud push --project CarverStage4 && lean cloud backtest CarverStage4 --open`.
 
 ## Parameters
 
 Same as Stage 3 (`symbols`, `target_risk`, `idm`, `allow_short`, `max_leverage`, `start_year`,
 `end_year`, `cash`, `rules`, `ma_type`, `w_mac`, `w_breakout`, `w_carry`, `funding_spread`,
-`funding_rate`, `warmup_days`), plus:
+`funding_rate`, `rf_source`, `dtb3_key`, `dtb3_url`, `warmup_days`), plus:
 
 | Name | Default | Meaning |
 |---|---|---|
 | `buffer` | 0.10 | Buffer half-width as a fraction of the average position |
 | `resize` | daily | `daily` (Stage 4) or `flip`: size only when the direction changes, then hold |
 | `wait_for_flip` | **false** | `true` ignores the first vote and waits for it to flip, as Stages 2 and 3 |
+
+`rf_source` works exactly as in Stage 3 (see `stage3_multi_rule/README.md`, *T-bill risk-free
+variant*): `rf_source=dtb3` reads FRED DTB3 from the Object Store key `DTB3.csv`, installs it as the
+risk-free model so QC's Sharpe uses the T-bill rate, and funds carry at DTB3 + `funding_spread`. The
+*Risk-free rate (%)* chart, the `RF` log lines and the *Risk-free rate* / *Carry funding* runtime
+statistics are the same as Stage 3's. Compare Stage 4 only with Stage 3 runs that used the same
+`rf_source` and `funding_spread`.
 
 `stop_fraction` is not used (no stops). `wait_for_flip` defaults to false here because a continuous
 system has no entry trigger to wait for: it holds the signal's position from the first ready day.
