@@ -11,6 +11,7 @@ like-for-like.
 | 3 | `stage3_multi_rule/` | Direction from a vote of 4 crossovers, 4 breakouts and carry (ch. 8). Stops and sizing as Stage 2 |
 | 4 | `stage4_continuous/` | Continuous trading: Stage 3 direction, re-sized daily with a 10% buffer, no stops |
 | 5 | `stage5_forecasts/` | Non-binary forecasts: scaled (avg 10), capped at 20, combined with one FDM, sized by forecast |
+| 6 | `stage6_overlay/` | Portfolio risk overlay: scale all targets down when the correlated portfolio risk is too high |
 
 ## Layout
 
@@ -22,15 +23,18 @@ carver_lib/          shared logic, no LEAN imports, tested offline
   buffer.py          Stage 4: average position, buffer, ContinuousSystem
   forecast.py        Stage 5: forecast scalars, cap, FDM, ForecastSystem
   rates.py           FRED CSV parsing and lagged rate lookup (DTB3 risk-free, rf_source=dtb3)
+  overlay.py         Stage 6: portfolio risk overlay (estimated, correlation and jump risk limits)
   interest.py        IBKR Pro interest cash flows LEAN does not book (margin loan, cash credit, borrow fee)
 stage2_starter/      main.py (QC algorithm) + README
 stage3_multi_rule/   main.py (QC algorithm) + README
 stage4_continuous/   main.py (QC algorithm) + README
 stage5_forecasts/    main.py (QC algorithm) + README
+stage6_overlay/      main.py (QC algorithm) + README
 tests/               python -m pytest tests   (needs numpy, pandas, pytest)
 research/
   compare_stages.py  scorecard across backtests
   forecast_scalars.py  one-off estimate of Stage 5 scalars and FDM from pooled ETF data
+  portfolio_sim.py   offline replica of Stages 5 and 6 on EOD data, for diagnosis
 ```
 
 On QuantConnect, copy a stage's `main.py` plus the `carver_lib` files it imports into the project root
