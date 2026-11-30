@@ -4,6 +4,8 @@ from starter_core import position_size
 from combine import MultiRuleSystem, DEFAULT_FAMILY_WEIGHTS
 from rules import DEFAULT_RULES
 from rates import StepRate, parse_fred_csv, FRED_DTB3_URL
+from rules import Funding, CARRY_MODELS, IB_LONG_SPREAD, IB_CASH_SPREAD, IB_BORROW_FEE
+from interest import IbkrInterest, INTEREST_MODES
 # endregion
 
 
@@ -47,6 +49,20 @@ class CarverMultiRuleSystem(QCAlgorithm):
     "RF <date>: ..." on every change of a step series and once a quarter.
     research/check_risk_free.py compares a charted series with FRED DTB3.
       warmup_days     calendar days of warm-up, default 550 (320-day breakout + slack)
+
+    Carry funding and broker interest (all stages with carry, same names):
+      carry_model     "asym" (default): long carry = yield - (rf + long_spread); short carry =
+                      max(0, rf - cash_spread) - borrow_fee - yield; carry votes 0 when neither
+                      side is positive. "sym": the earlier rule, yield - (rf + funding_spread)
+                      for both sides (funding_spread is used only here).
+      long_spread     0.015  IBKR Pro margin loan, benchmark + 1.5% (first $100k)
+      cash_spread     0.005  IBKR Pro credit interest, benchmark - 0.5%, floored at 0
+      borrow_fee      0.0025 stock borrow fee on short market value (liquid ETFs, assumption)
+      interest        "ibkr" (default): book IB's daily interest in the cash balance (LEAN books
+                      none): tiered margin interest on a negative cash balance, credit interest on
+                      cash above $10k, borrow fee on shorts (carver_lib/interest.py). "none": no
+                      interest, as before. Benchmark = the rf_source rate (use rf_source=dtb3).
+      Earlier results: carry_model=sym interest=none (plus the run's own rf_source/spread).
     """
 
     def initialize(self):
@@ -75,6 +91,7 @@ class CarverMultiRuleSystem(QCAlgorithm):
         funding_spread = float(self._param("funding_spread", 0.0))
         self.funding_spread = funding_spread
         self.fixed_funding_rate = float(self._param("funding_rate", 0.02))
+        self._setup_funding()
         self._rf_date, self._rf = None, None
         self._rf_warned = False
         self._rf_source = "LEAN"          # "LEAN", "DTB3", "UST3M" or "fixed" (fallback)
@@ -94,7 +111,8 @@ class CarverMultiRuleSystem(QCAlgorithm):
             sec.set_leverage(4)  # broker margin headroom; real exposure is capped by max_leverage
             self.systems[sec.symbol] = MultiRuleSystem(
                 rules_spec=rules_spec, family_weights=family_weights, ma_type=ma_type,
-                funding_spread=funding_spread, stop_fraction=stop_fraction, allow_short=allow_short,
+                funding_spread=funding_spread, carry_model=self.carry_model,
+                funding=self.funding_terms, stop_fraction=stop_fraction, allow_short=allow_short,
                 wait_for_flip=wait_for_flip)
 
         first = next(iter(self.systems.values()))
@@ -234,19 +252,21 @@ class CarverMultiRuleSystem(QCAlgorithm):
         if changed or self._rf_logged is None:
             prev = "start" if self._rf_logged is None else f"{self._rf_logged:.2%}"
             self.log(f"RF {today}: {prev} -> {rf:.2%} (source {self._rf_source}, "
-                     f"carry funding {rf + self.funding_spread:.2%})")
+                     f"carry funding {self._carry_funding(rf):.2%})")
             self._rf_logged, self._rf_quarter = rf, quarter
             self._plot_risk_free(rf)
         elif quarter != self._rf_quarter:
             self.log(f"RF {today}: {rf:.2%} (source {self._rf_source}, "
-                     f"carry funding {rf + self.funding_spread:.2%})")
+                     f"carry funding {self._carry_funding(rf):.2%})")
             self._rf_quarter = quarter
 
     def _plot_risk_free(self, rf):
         if self._lean_rf_value is not None:
             self.plot("Risk-free rate (%)", "LEAN risk-free", 100.0 * self._lean_rf_value)
         self.plot("Risk-free rate (%)", "Risk-free used", 100.0 * rf)
-        self.plot("Risk-free rate (%)", "Carry funding (rf + spread)", 100.0 * (rf + self.funding_spread))
+        self.plot("Risk-free rate (%)", "Carry funding (rf + spread)", 100.0 * self._carry_funding(rf))
+        if self.carry_model == "asym":
+            self.plot("Risk-free rate (%)", "Short credit (asym)", 100.0 * self.funding_terms.short_credit(rf))
 
     # ------------------------------------------------------------------
     def on_data(self, data: Slice):
@@ -274,6 +294,7 @@ class CarverMultiRuleSystem(QCAlgorithm):
             sys.add_distribution(today, float(div.distribution), ref)
 
         rf = self._risk_free_rate()
+        self._accrue_interest(rf)
 
         for symbol, sys in self.systems.items():
             bar = data.bars.get(symbol)
@@ -335,16 +356,82 @@ class CarverMultiRuleSystem(QCAlgorithm):
             return 0
         return min(shares, int(room / price))
 
+    # ------------------------------------------------------------------
+    # Carry funding terms and broker interest (carry_model, interest)
+    def _setup_funding(self):
+        self.carry_model = str(self._param("carry_model", "asym")).strip().lower()
+        if self.carry_model not in CARRY_MODELS:
+            raise ValueError(f"carry_model must be one of {CARRY_MODELS}")
+        long_spread = float(self._param("long_spread", IB_LONG_SPREAD))
+        cash_spread = float(self._param("cash_spread", IB_CASH_SPREAD))
+        borrow_fee = float(self._param("borrow_fee", IB_BORROW_FEE))
+        self.funding_terms = Funding(long_spread, cash_spread, borrow_fee)
+        self.interest_mode = str(self._param("interest", "ibkr")).strip().lower()
+        if self.interest_mode not in INTEREST_MODES:
+            raise ValueError(f"interest must be one of {INTEREST_MODES}")
+        self.interest = (IbkrInterest(long_spread, cash_spread, borrow_fee)
+                         if self.interest_mode == "ibkr" else None)
+        self._interest_date = None
+        if self.carry_model == "asym":
+            self.debug(f"Carry: asym, long rf + {long_spread:.2%}, short max(0, rf - {cash_spread:.2%})"
+                       f" - {borrow_fee:.2%} (funding_spread not used)")
+        else:
+            self.debug(f"Carry: sym, rf + {self.funding_spread:.2%} both sides")
+        self.debug(f"Interest: {self.interest_mode}")
+
+    def _carry_funding(self, rf):
+        """Long-side funding rate the carry rule uses (for logs and the chart)."""
+        if self.carry_model == "asym":
+            return self.funding_terms.long_cost(rf)
+        return rf + self.funding_spread
+
+    def _accrue_interest(self, rf):
+        """Book IB interest for the calendar days since the last call (interest=ibkr)."""
+        today = self.time.date()
+        if self.interest is None or self.is_warming_up:
+            self._interest_date = today
+            return
+        last, self._interest_date = self._interest_date, today
+        if last is None or rf is None:
+            return
+        days = (today - last).days
+        cash = float(self.portfolio.cash)
+        short_value = sum(-float(h.holdings_value) for h in self.portfolio.values() if h.quantity < 0)
+        nav = float(self.portfolio.total_portfolio_value)
+        amount = self.interest.accrue(cash, short_value, nav, rf, days)
+        if amount:
+            try:
+                self.portfolio.cash_book[self.account_currency].add_amount(amount)
+            except Exception:
+                self.portfolio.set_cash(cash + amount)
+        if today.weekday() == 4:
+            t = self.interest.totals
+            self.plot("Interest (cumulative $)", "Margin loan", t["margin"])
+            self.plot("Interest (cumulative $)", "Cash credit", t["credit"])
+            self.plot("Interest (cumulative $)", "Borrow fee", t["borrow"])
+
+    def _interest_stats(self):
+        self.set_runtime_statistic("Carry model", self.carry_model)
+        if self.interest is not None:
+            t = self.interest.totals
+            self.set_runtime_statistic("Interest: margin loan", f"{t['margin']:,.0f}")
+            self.set_runtime_statistic("Interest: cash credit", f"{t['credit']:,.0f}")
+            self.set_runtime_statistic("Interest: borrow fee", f"{t['borrow']:,.0f}")
+            self.set_runtime_statistic("Interest: net", f"{sum(t.values()):,.0f}")
+        else:
+            self.set_runtime_statistic("Interest", "none")
+
     def on_order_event(self, event: OrderEvent):
         if event.status == OrderStatus.FILLED:
             self.log(f"{self.time:%Y-%m-%d} FILL {event.symbol.value} {event.fill_quantity:+.0f} @ {event.fill_price:.2f}")
 
     def on_end_of_algorithm(self):
+        self._interest_stats()
         self.set_runtime_statistic("Trades opened", str(self.opens))
         self.set_runtime_statistic("Stops hit", str(self.stops))
         if self._rf is not None:
             self.set_runtime_statistic("Risk-free rate", f"{self._rf:.2%} ({self._rf_source})")
-            self.set_runtime_statistic("Carry funding", f"{self._rf + self.funding_spread:.2%}")
+            self.set_runtime_statistic("Carry funding", f"{self._carry_funding(self._rf):.2%}")
         for symbol, sys in self.systems.items():
             c = sys.carry_rule
             carry = f"{c.carry():+.2%}" if c is not None and c.ready else "n/a"

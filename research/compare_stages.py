@@ -14,6 +14,12 @@ Any name=path works; Stage 5 runs are usually labelled s5, s5_binary (regression
 Prints a Markdown table with: annual return, realised vol, Sharpe, max drawdown,
 longest drawdown, monthly skew, orders (opens, flips, stops, buffer adjusts), fees, turnover, and the same metrics for
 the two halves of the sample (split date). Needs numpy and pandas only.
+
+--rf DTB3.csv (FRED 3-month T-bill) adds a row "Sharpe ex T-bill": the Sharpe of daily returns
+minus the T-bill. Use it for runs with interest=ibkr, whose equity earns interest on idle cash
+and pays it on margin loans, so their plain "Sharpe" is no longer close to an excess return.
+Runs with interest=none earn no interest, so their plain "Sharpe" is the comparable number:
+compare interest=ibkr "Sharpe ex T-bill" with interest=none "Sharpe".
 """
 import argparse
 import json
@@ -80,9 +86,13 @@ def load_stat(result, key):
 # ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
-def scorecard(equity, orders=None):
+def scorecard(equity, orders=None, rf=None):
     rets = equity.pct_change().dropna()
     rets = rets[rets.index.day_of_week < 5]
+    excess = None
+    if rf is not None:
+        daily_rf = rf.reindex(rets.index, method="ffill").fillna(0.0) / 252
+        excess = rets - daily_rf
     years = max((equity.index[-1] - equity.index[0]).days / 365.25, 1e-9)
     cagr = (equity.iloc[-1] / equity.iloc[0]) ** (1 / years) - 1
     vol = rets.std() * 16
@@ -102,6 +112,8 @@ def scorecard(equity, orders=None):
         "Annual return %": 100 * cagr,
         "Ann. vol %": 100 * vol,
         "Sharpe": sharpe,
+        "Sharpe ex T-bill": (excess.mean() / excess.std() * 16
+                             if excess is not None and excess.std() > 0 else float("nan")),
         "Max DD %": 100 * dd.min(),
         "Longest DD (days)": longest,
         "Monthly skew": monthly.skew() if len(monthly) > 2 else float("nan"),
@@ -118,11 +130,20 @@ def scorecard(equity, orders=None):
     return row
 
 
-def compare(named_results, split=None):
+def load_rf(path):
+    """FRED CSV (DTB3, percent) -> daily Series of annual decimal rates."""
+    df = pd.read_csv(path)
+    df.columns = ["date", "rate"]
+    df["rate"] = pd.to_numeric(df["rate"], errors="coerce")
+    s = df.dropna().set_index(pd.to_datetime(df.dropna()["date"]))["rate"] / 100.0
+    return s.sort_index()
+
+
+def compare(named_results, split=None, rf=None):
     rows = {}
     for name, res in named_results.items():
         eq, orders = load_equity(res), load_orders(res)
-        row = scorecard(eq, orders)
+        row = scorecard(eq, orders, rf)
         fees = load_stat(res, "Total Fees")
         if fees is not None:
             years = (eq.index[-1] - eq.index[0]).days / 365.25
@@ -132,7 +153,7 @@ def compare(named_results, split=None):
             cut = pd.Timestamp(split)
             for label, part in (("<", eq[eq.index < cut]), (">=", eq[eq.index >= cut])):
                 if len(part) > 30:
-                    rows[f"{name} {label}{cut.year}"] = scorecard(part, orders)
+                    rows[f"{name} {label}{cut.year}"] = scorecard(part, orders, rf)
     return pd.DataFrame(rows)
 
 
@@ -149,6 +170,7 @@ def main(argv=None):
     ap.add_argument("runs", nargs="+", help="name=path.json pairs, in stage order")
     ap.add_argument("--split", default="2016-01-01", help="date to split the sample in two ('' for none)")
     ap.add_argument("--csv", help="also write the table to this CSV file")
+    ap.add_argument("--rf", help="FRED DTB3 CSV: adds 'Sharpe ex T-bill' (for interest=ibkr runs)")
     a = ap.parse_args(argv)
     named = {}
     for r in a.runs:
@@ -157,7 +179,7 @@ def main(argv=None):
             name, path = r.rsplit("/", 1)[-1].split(".")[0], r
         with open(path) as f:
             named[name] = json.load(f)
-    table = compare(named, a.split or None)
+    table = compare(named, a.split or None, load_rf(a.rf) if a.rf else None)
     fmt = table.copy().astype(object)
     for idx in fmt.index:
         for col in fmt.columns:

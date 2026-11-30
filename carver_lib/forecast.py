@@ -47,6 +47,10 @@ AVG_FORECAST = 10.0
 # Carver's carry scalar is 30, set for futures, where carry / risk is larger. On these ETFs, with
 # funding at T-bill + 1%, 30 gives an average |carry forecast| of 4.8, not 10, so carry would
 # get about half its 40% weight. Stage 5 uses the ETF estimate, 60; carry_scalar=30 runs the book value.
+# carry_model=asym (IB long / short terms, a dead zone where carry is 0): re-estimated the same way
+# (2026-11-30, same data, approximate T-bill table): 142.1 (96 to 401 across ETFs) -> 140. Carry is 0 on
+# 41% of days, so the non-zero forecasts are larger (mean |f| 11.8) and 18% hit the cap; mean |f| over
+# all days is 6.9 after the cap. Scale only, not fitted to returns; do not re-estimate after a backtest.
 FORECAST_SCALARS = {
     "sma": {
         "mac8_32": 5.1, "mac16_64": 3.6, "mac32_128": 2.4, "mac64_256": 1.6,
@@ -58,6 +62,7 @@ FORECAST_SCALARS = {
         "breakout40": 37.0, "breakout80": 37.0, "breakout160": 37.0, "breakout320": 37.0,
     },
     "carry": 60.0,
+    "carry_asym": 140.0,
 }
 BOOK_CARRY_SCALAR = 30.0
 
@@ -97,10 +102,10 @@ def fdm_from_correlation(weights, corr, max_fdm=FDM_CAP):
     return min(max_fdm, 1.0 / math.sqrt(s)) if s > 0 else max_fdm
 
 
-def scalar_for(name, family, ma_type="sma", scalars=None):
+def scalar_for(name, family, ma_type="sma", scalars=None, carry_model="sym"):
     sc = FORECAST_SCALARS if scalars is None else scalars
     if family == "carry":
-        return sc["carry"]
+        return sc["carry_asym"] if carry_model == "asym" and "carry_asym" in sc else sc["carry"]
     if family == "mac":
         table = sc["ewma" if ma_type == "ewma" else "sma"]
     else:
@@ -128,17 +133,19 @@ class ForecastSystem(ContinuousSystem):
     def __init__(self, rules_spec=DEFAULT_RULES, family_weights=None, ma_type="sma",
                  funding_spread=0.0, risk_window=25, allow_short=True,
                  buffer_fraction=DEFAULT_BUFFER, fdm=DEFAULT_FDM, forecast_mode="scaled",
-                 scalars=None, carry_scalar=None, min_trade=0.0):
+                 scalars=None, carry_scalar=None, min_trade=0.0, carry_model="sym", funding=None):
         super().__init__(rules_spec=rules_spec, family_weights=family_weights, ma_type=ma_type,
                          funding_spread=funding_spread, risk_window=risk_window,
                          allow_short=allow_short, buffer_fraction=buffer_fraction,
-                         resize="daily", wait_for_flip=False)
+                         resize="daily", wait_for_flip=False,
+                         carry_model=carry_model, funding=funding)
         if forecast_mode not in ("scaled", "binary"):
             raise ValueError("forecast_mode must be 'scaled' or 'binary'")
         self.forecast_mode = forecast_mode
         self.fdm = float(fdm)
         self.ma_type = ma_type.lower()
-        self.scalars = {name: scalar_for(name, fam, self.ma_type, scalars)
+        self.carry_model = carry_model
+        self.scalars = {name: scalar_for(name, fam, self.ma_type, scalars, carry_model)
                         for name, (fam, _) in self.rules.items()}
         if carry_scalar is not None and "carry" in self.scalars:
             self.scalars["carry"] = float(carry_scalar)

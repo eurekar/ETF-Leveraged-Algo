@@ -50,16 +50,21 @@ and give current and new shares, target, buffer width, vote, risk and every rule
 
 1. Create a new Python project, e.g. `CarverStage4`.
 2. Replace `main.py` with `stage4_continuous/main.py`.
-3. Add five files at the project root (same names), with the contents of
+3. Add six files at the project root (same names), with the contents of
    `carver_lib/starter_core.py`, `carver_lib/rules.py`, `carver_lib/combine.py`,
-   `carver_lib/rates.py` and `carver_lib/buffer.py`.
+   `carver_lib/rates.py`, `carver_lib/buffer.py` and `carver_lib/interest.py`.
 4. For `rf_source=dtb3`, upload `DTB3.csv` to the Object Store as for Stage 3.
 5. Backtest with no parameters for the default run.
 
-With the LEAN CLI: copy `main.py` and the five `carver_lib` files into the project folder, then
+With the LEAN CLI: copy `main.py` and the six `carver_lib` files into the project folder, then
 `lean cloud push --project CarverStage4 && lean cloud backtest CarverStage4 --open`.
 
 ## Parameters
+
+Carry funding and broker interest: `carry_model` (default `asym`), `long_spread`, `cash_spread`,
+`borrow_fee`, `interest` (default `ibkr`), as in `stage5_forecasts/README.md`, "Funding and interest".
+Earlier Stage 4 results: `carry_model=sym interest=none`.
+
 
 Same as Stage 3 (`symbols`, `target_risk`, `idm`, `allow_short`, `max_leverage`, `start_year`,
 `end_year`, `cash`, `rules`, `ma_type`, `w_mac`, `w_breakout`, `w_carry`, `funding_spread`,
