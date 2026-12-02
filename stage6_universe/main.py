@@ -9,30 +9,32 @@ from interest import IbkrInterest, INTEREST_MODES
 # endregion
 
 
-# Stage 6 universe: Stage 5's ten ETFs plus eight that bring other sources of return
-# (inflation-linked and credit bonds, emerging-market debt, silver, oil, natural gas, agriculture).
+# Stage 6 universe: Stage 5's ten ETFs plus six that bring other sources of return
+# (high-yield credit, emerging-market debt, silver, oil, natural gas, agriculture).
 # Chosen on fixed criteria before any backtest (stage6_universe/README.md), not on results.
+# TIP and LQD were dropped as mostly duration already held through IEF/TLT (6 debt ETFs counted
+# as 1.75 independent bets; IEF, TLT, HYG, EMB alone count 1.93).
 STAGE5_UNIVERSE = "SPY,EFA,EEM,VNQ,IEF,TLT,GLD,DBC,FXE,FXY"
-STAGE6_ADD = "TIP,LQD,HYG,EMB,SLV,USO,UNG,DBA"
+STAGE6_ADD = "HYG,EMB,SLV,USO,UNG,DBA"
 STAGE6_UNIVERSE = STAGE5_UNIVERSE + "," + STAGE6_ADD
 # Futures-based funds: they hold T-bills as collateral and earn the roll yield, neither of which
 # shows up as a distribution we can measure, so carry is not measurable for them. They run on the
 # trend rules only (weights renormalised), with the trend-only FDM.
 STAGE6_NO_CARRY = "DBC,USO,UNG,DBA"
 # FDM for the eight trend rules alone, 1/sqrt(w' rho w) on the pooled correlation of capped
-# forecasts (research/forecast_scalars.py method): 1.23 on the 10 ETFs, 1.22 on 18. No returns used.
+# forecasts (research/forecast_scalars.py method): 1.23 on the 10 ETFs, 1.22 with the new ETFs.
 DEFAULT_FDM_TREND = 1.2
 # IDM: Stage 5 uses 2.0 for ten ETFs. 1/sqrt(w' rho w) on weekly return correlations (negatives
-# floored at 0) rises by 6% from 10 to 18 ETFs (1.69 -> 1.79), so 2.0 x 1.06 = 2.1.
+# floored at 0) rises by 5% from 10 to 16 ETFs (1.69 -> 1.78), so 2.0 x 1.05 = 2.1.
 DEFAULT_IDM_STAGE6 = 2.1
 
 
 class CarverForecastSystem(QCAlgorithm):
     """
-    Stage 6: Stage 5 on a wider universe (18 ETFs).
+    Stage 6: Stage 5 on a wider universe (16 ETFs).
 
     Everything is Stage 5 except:
-      - symbols    default STAGE6_UNIVERSE (18 ETFs; Stage 5's ten first)
+      - symbols    default STAGE6_UNIVERSE (16 ETFs; Stage 5's ten first)
       - idm        default 2.1 (Stage 5: 2.0)
       - no_carry   comma list of ETFs run on the trend rules only, default DBC,USO,UNG,DBA
                    (futures-based funds whose carry the distribution yield cannot measure);

@@ -34,7 +34,7 @@ from rates import StepRate, parse_fred_csv                                 # noq
 from interest import IbkrInterest                                          # noqa: E402
 
 UNIVERSE = ["SPY", "EFA", "EEM", "VNQ", "IEF", "TLT", "GLD", "DBC", "FXE", "FXY"]
-STAGE6_ADD = ["TIP", "LQD", "HYG", "EMB", "SLV", "USO", "UNG", "DBA"]
+STAGE6_ADD = ["HYG", "EMB", "SLV", "USO", "UNG", "DBA"]
 STAGE6_NO_CARRY = ["DBC", "USO", "UNG", "DBA"]
 
 
